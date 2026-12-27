@@ -22,6 +22,11 @@ void os_power_notify_activity(void);
 bool os_power_check_idle(void);
 bool os_power_check_psram_budget(size_t *used_bytes, size_t *total_bytes, bool *within_budget);
 
+// Runtime ESP32-P4 silicon revision helpers (works on both v1.x and v3.x builds)
+void os_hw_get_revision_info(uint16_t *rev_full, uint8_t *major, uint8_t *minor);
+bool os_hw_is_rev_less_v3(void);
+const char *os_hw_get_revision_profile(void);
+
 #ifdef __cplusplus
 }
 #endif

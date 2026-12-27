@@ -23,10 +23,24 @@ Custom lightweight OS built on **ESP-Brookesia Phone** and **ESP-IDF v6.1.1** fo
 
 ## Build (ESP-IDF v6.1.1)
 
+One-time board manager setup:
+
 ```bash
 cd examples/esp-idf/11_esp_brookesia_phone
-idf.py set-target esp32p4
-idf.py build
+python -m pip install --upgrade esp-bmgr-assist
+idf.py bmgr -b esp32_p4_wifi6_touch_lcd_3_5
 ```
 
-For rev1.x silicon, pass `-DWAVESHARE_REVISION_PROFILE=rev1_3` to `idf.py`.
+Build for **v3.x silicon** (`rev3_x`, default):
+
+```bash
+idf.py -B build-rev3_x -DSDKCONFIG=sdkconfig.rev3_x -DWAVESHARE_REVISION_PROFILE=rev3_x build
+```
+
+Build for **v1.x silicon** (`rev1_3`, e.g. V1.3 boards):
+
+```bash
+idf.py -B build-rev1_3 -DSDKCONFIG=sdkconfig.rev1_3 -DWAVESHARE_REVISION_PROFILE=rev1_3 build
+```
+
+Both builds share the same codebase and automatically select the matching `CONFIG_ESP32P4_REV_MIN_*` and `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` flags via [`examples/esp-idf/config/revision_profiles.cmake`](examples/esp-idf/config/revision_profiles.cmake).

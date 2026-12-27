@@ -2,6 +2,7 @@
 #include "os_power.h"
 #include "os_config.h"
 #include "lcd35.h"
+#include "esp_chip_info.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -13,10 +14,16 @@ static bool s_screen_on = true;
 
 esp_err_t os_power_init(void)
 {
+    uint16_t rev_full = 0;
+    uint8_t major = 0;
+    uint8_t minor = 0;
+    os_hw_get_revision_info(&rev_full, &major, &minor);
+
     s_profile = OS_POWER_PROFILE_BALANCED;
     s_last_activity_us = esp_timer_get_time();
     s_screen_on = true;
-    ESP_LOGI(TAG, "Power manager initialized (profile=BALANCED, PSRAM budget=%u KiB)",
+    ESP_LOGI(TAG, "Power manager initialized (silicon=v%u.%u [%s], profile=BALANCED, PSRAM budget=%u KiB)",
+             (unsigned)major, (unsigned)minor, os_hw_get_revision_profile(),
              (unsigned)(OS_PSRAM_BUDGET_BYTES / 1024U));
     return ESP_OK;
 }
@@ -85,4 +92,35 @@ bool os_power_check_psram_budget(size_t *used_bytes, size_t *total_bytes, bool *
                  (unsigned)(OS_PSRAM_BUDGET_BYTES / 1024U));
     }
     return ok;
+}
+
+void os_hw_get_revision_info(uint16_t *rev_full, uint8_t *major, uint8_t *minor)
+{
+    esp_chip_info_t info = {0};
+    esp_chip_info(&info);
+    if (rev_full) {
+        *rev_full = info.revision;
+    }
+    if (major) {
+        *major = (uint8_t)(info.revision / 100U);
+    }
+    if (minor) {
+        *minor = (uint8_t)(info.revision % 100U);
+    }
+}
+
+bool os_hw_is_rev_less_v3(void)
+{
+#if defined(CONFIG_ESP32P4_SELECTS_REV_LESS_V3) && CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+    return true;
+#else
+    uint16_t rev_full = 0;
+    os_hw_get_revision_info(&rev_full, NULL, NULL);
+    return rev_full < 300U;
+#endif
+}
+
+const char *os_hw_get_revision_profile(void)
+{
+    return os_hw_is_rev_less_v3() ? "rev1_3 (v1.x)" : "rev3_x (v3.x)";
 }
