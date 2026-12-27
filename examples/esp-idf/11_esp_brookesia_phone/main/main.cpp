@@ -7,6 +7,7 @@
 #include "lcd35_gui.h"
 #include "esp_brookesia.hpp"
 #include "os_config.h"
+#include "os_input.h"
 #include "os_mpy_host.h"
 #include "os_power.h"
 #include "os_ssh.h"
@@ -29,6 +30,7 @@ extern "C" void app_main(void)
 
     ESP_UTILS_CHECK_ERROR_EXIT(os_power_init(), "Init power manager failed");
     os_storage_mount();
+    ESP_UTILS_CHECK_ERROR_EXIT(os_input_init(), "Init input layer failed");
     ESP_UTILS_CHECK_ERROR_EXIT(os_mpy_host_init(), "Init MicroPython host failed");
     ESP_UTILS_CHECK_ERROR_EXIT(os_ssh_init(), "Init SSH buffer failed");
 
@@ -103,6 +105,12 @@ extern "C" void app_main(void)
                 phone->getDisplay().getStatusBar()->setClock(timeinfo.tm_hour, timeinfo.tm_min),
                 "Refresh status bar failed"
             ); }, 1000, phone);
+
+        /* Poll CardKB2 over I2C with zero extra task stack */
+        lv_timer_create([](lv_timer_t *t)
+                        {
+            (void)t;
+            os_input_poll(); }, 25, nullptr);
     }
 
     if constexpr (EXAMPLE_SHOW_MEM_INFO)

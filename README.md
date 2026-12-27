@@ -16,10 +16,12 @@ Custom lightweight OS built on **ESP-Brookesia Phone** and **ESP-IDF v6.1.1** fo
 - **UI**: ESP-Brookesia phone shell with LVGL 9 stylish dark theme, smooth transitions, and battery-aware refresh.
 - **Storage**: MicroSD card support mounted at `/sdcard` (SDMMC / FATFS).
 - **Camera App**: OV5647 capture pipeline design with **AI autofocus** (sharpness/contrast metric + lens/ISP focus loop) and **block-matching motion vector** calculations.
+- **Input (Touch-only / CardKB2)**: Auto-probes M5Stack CardKB2 on shared I2C (`0x5F`) at boot. Runs in **hybrid keyboard+touch** mode when present (auto-hides on-screen keyboard in SSH, enables camera shortcuts) or **touch-only** mode when absent (shows compact on-screen keyboard & large touch controls).
 - **Apps**:
-  - **MicroPython App Host** — sandboxed script runner loading apps from `/sdcard/apps`.
-  - **SSH Client** — lightweight terminal client over Wi-Fi 6 (ESP32-C6 hosted SDIO).
-- **Power**: Battery-efficient idle, tickless/dynamic frequency hooks, and backlight dimming.
+  - **Camera AI App** (`components/brookesia_app_camera/`) — live viewfinder with Laplacian AI autofocus reticle, tap-to-focus, block-matching motion vector overlay, MicroSD `/sdcard/dcim` capture counter, and CardKB2 shortcuts (`SPACE`/`ENTER` shoot, `A` toggle AF, `M` toggle MV, arrows move AF ROI, `ESC` exit).
+  - **SSH Client App** (`components/brookesia_app_ssh/`) — ring-buffered terminal UI with adaptive CardKB2/touch keyboard, quick-key toolbar (`ESC`, `TAB`, `^C`, `KB`, `CLR`), host profile input, and `/sdcard/ssh` integration.
+  - **MicroPython App Host** — sandboxed script runner interface loading apps from `/sdcard/apps` (512 KiB heap cap).
+- **Power**: Battery-efficient idle, tickless FreeRTOS (`100 Hz`), `CONFIG_PM_ENABLE=y`, and backlight auto-off.
 
 ## Build (ESP-IDF v6.1.1)
 
