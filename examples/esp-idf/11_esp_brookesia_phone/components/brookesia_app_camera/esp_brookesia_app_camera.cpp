@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "esp_brookesia.hpp"
+#include "esp_heap_caps.h"
+#include "os_camera.h"
 #include "os_config.h"
 #include "os_input.h"
 #include "os_power.h"
@@ -59,17 +61,29 @@ void CameraAiApp::stepFrame()
     std::memcpy(_prev_luma, _curr_luma, sizeof(_curr_luma));
     _frame_seq++;
 
-    // Generate live moving target pattern when OV5647 DMA feed is not yet bound
-    int16_t obj_x = (int16_t)(24 + ((_frame_seq * 2U) % 32U));
-    int16_t obj_y = 20;
-    for (uint16_t y = 0; y < FRAME_H; y++) {
-        for (uint16_t x = 0; x < FRAME_W; x++) {
-            uint8_t base = (uint8_t)(20 + ((x ^ y) & 0x0F));
-            if (x >= (uint16_t)obj_x && x < (uint16_t)(obj_x + 16) &&
-                y >= (uint16_t)obj_y && y < (uint16_t)(obj_y + 16)) {
-                base = ((x + y) & 2U) ? 230 : 120;
+    bool got_real = false;
+    if (_live_cam) {
+        got_real = os_camera_grab_frame(_preview_buf, PREV_W, PREV_H,
+                                        _curr_luma, FRAME_W, FRAME_H);
+    }
+
+    if (got_real) {
+        if (_preview_img) {
+            lv_obj_invalidate(_preview_img);
+        }
+    } else if (!_live_cam) {
+        // Generate live moving target pattern when OV5647 sensor is absent
+        int16_t obj_x = (int16_t)(24 + ((_frame_seq * 2U) % 32U));
+        int16_t obj_y = 20;
+        for (uint16_t y = 0; y < FRAME_H; y++) {
+            for (uint16_t x = 0; x < FRAME_W; x++) {
+                uint8_t base = (uint8_t)(20 + ((x ^ y) & 0x0F));
+                if (x >= (uint16_t)obj_x && x < (uint16_t)(obj_x + 16) &&
+                    y >= (uint16_t)obj_y && y < (uint16_t)(obj_y + 16)) {
+                    base = ((x + y) & 2U) ? 230 : 120;
+                }
+                _curr_luma[(uint32_t)y * FRAME_W + x] = base;
             }
-            _curr_luma[(uint32_t)y * FRAME_W + x] = base;
         }
     }
 
@@ -144,19 +158,37 @@ void CameraAiApp::updateOverlayUi(float sharpness, uint16_t lens_pos)
 
 void CameraAiApp::captureShot()
 {
-    _shot_count++;
     os_power_notify_activity();
-    if (_sd_lbl) {
-        char buf[48];
-        if (os_storage_is_mounted()) {
-            std::snprintf(buf, sizeof(buf), "SD #%u", (unsigned)_shot_count);
-            lv_obj_set_style_text_color(_sd_lbl, lv_color_hex(0x4ADE80), 0);
-        } else {
-            std::snprintf(buf, sizeof(buf), "NO SD #%u", (unsigned)_shot_count);
-            lv_obj_set_style_text_color(_sd_lbl, lv_color_hex(0xFBBF24), 0);
-        }
-        lv_label_set_text(_sd_lbl, buf);
+    if (!_sd_lbl) {
+        return;
     }
+    char buf[48];
+    if (!os_storage_is_mounted()) {
+        _shot_count++;
+        std::snprintf(buf, sizeof(buf), "NO SD #%u", (unsigned)_shot_count);
+        lv_obj_set_style_text_color(_sd_lbl, lv_color_hex(0xFBBF24), 0);
+        lv_label_set_text(_sd_lbl, buf);
+        return;
+    }
+    if (!_live_cam) {
+        _shot_count++;
+        std::snprintf(buf, sizeof(buf), "DEMO #%u", (unsigned)_shot_count);
+        lv_obj_set_style_text_color(_sd_lbl, lv_color_hex(0x38BDF8), 0);
+        lv_label_set_text(_sd_lbl, buf);
+        return;
+    }
+
+    char path[64];
+    size_t saved_bytes = 0;
+    if (os_camera_next_dcim_path(path, sizeof(path), &_shot_count) == ESP_OK &&
+        os_camera_save_jpeg(path, 75, &saved_bytes) == ESP_OK) {
+        std::snprintf(buf, sizeof(buf), "JPG %uK", (unsigned)(saved_bytes / 1024U));
+        lv_obj_set_style_text_color(_sd_lbl, lv_color_hex(0x4ADE80), 0);
+    } else {
+        std::snprintf(buf, sizeof(buf), "SAVE ERR");
+        lv_obj_set_style_text_color(_sd_lbl, lv_color_hex(0xF87171), 0);
+    }
+    lv_label_set_text(_sd_lbl, buf);
 }
 
 void CameraAiApp::drainCardKb()
@@ -231,6 +263,13 @@ bool CameraAiApp::run()
     lv_obj_set_style_text_color(_mode_lbl, lv_color_hex(0x38BDF8), 0);
     lv_obj_align(_mode_lbl, LV_ALIGN_RIGHT_MID, -4, 0);
 
+    // Start OV5647 MIPI-CSI stream if sensor is connected
+    if (!_preview_buf) {
+        _preview_buf = (uint16_t *)heap_caps_calloc(PREV_W * PREV_H, sizeof(uint16_t),
+                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    _live_cam = (_preview_buf != nullptr) && (os_camera_start() == ESP_OK);
+
     // Viewfinder with tap-to-focus
     _viewfinder = lv_obj_create(scr);
     lv_obj_set_size(_viewfinder, 308, 258);
@@ -240,8 +279,26 @@ bool CameraAiApp::run()
         _viewfinder, lv_color_hex(0x1E3A5F), 0);
     lv_obj_set_style_border_width(_viewfinder, 2, 0);
     lv_obj_set_style_radius(_viewfinder, 12, 0);
+    lv_obj_set_style_pad_all(_viewfinder, 0, 0);
     lv_obj_clear_flag(_viewfinder, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(_viewfinder, LV_OBJ_FLAG_CLICKABLE);
+
+    if (_live_cam && _preview_buf) {
+        _preview_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        _preview_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        _preview_dsc.header.flags = 0;
+        _preview_dsc.header.w = PREV_W;
+        _preview_dsc.header.h = PREV_H;
+        _preview_dsc.header.stride = PREV_W * 2U;
+        _preview_dsc.data_size = PREV_W * PREV_H * 2U;
+        _preview_dsc.data = (const uint8_t *)_preview_buf;
+
+        _preview_img = lv_image_create(_viewfinder);
+        lv_image_set_src(_preview_img, &_preview_dsc);
+        lv_obj_center(_preview_img);
+        lv_obj_clear_flag(_preview_img, LV_OBJ_FLAG_CLICKABLE);
+    }
+
     lv_obj_add_event_cb(_viewfinder, [](lv_event_t *e) {
         auto *self = static_cast<CameraAiApp *>(lv_event_get_user_data(e));
         lv_point_t p = {};
@@ -362,6 +419,13 @@ bool CameraAiApp::close()
         lv_timer_delete(_tick_timer);
         _tick_timer = nullptr;
     }
+    os_camera_stop();
+    if (_preview_buf) {
+        heap_caps_free(_preview_buf);
+        _preview_buf = nullptr;
+    }
+    _live_cam = false;
+    _preview_img = nullptr;
     _viewfinder = nullptr;
     _reticle = nullptr;
     for (uint16_t i = 0; i < MV_COLS * MV_ROWS; i++) {

@@ -24,17 +24,22 @@ private:
     // Compact 80x60 luma buffers (< 10 KiB total — keeps PSRAM usage near zero)
     static constexpr uint16_t FRAME_W = 80;
     static constexpr uint16_t FRAME_H = 60;
+    static constexpr uint16_t PREV_W = 240;
+    static constexpr uint16_t PREV_H = 192;
     static constexpr uint16_t BLOCK_SZ = 16;
     static constexpr uint16_t MV_COLS = FRAME_W / BLOCK_SZ; // 5
     static constexpr uint16_t MV_ROWS = FRAME_H / BLOCK_SZ; // 3
 
     uint8_t _prev_luma[FRAME_W * FRAME_H] = {};
     uint8_t _curr_luma[FRAME_W * FRAME_H] = {};
+    uint16_t *_preview_buf = nullptr; // Allocated on run() (92 KiB), freed on close()
+    lv_image_dsc_t _preview_dsc = {};
     os_motion_vec_t _vectors[MV_COLS * MV_ROWS] = {};
     os_motion_summary_t _mv_summary = {};
     os_af_state_t _af = {};
 
     lv_obj_t *_viewfinder = nullptr;
+    lv_obj_t *_preview_img = nullptr;
     lv_obj_t *_reticle = nullptr;
     lv_obj_t *_mv_labels[MV_COLS * MV_ROWS] = {};
     lv_obj_t *_af_lbl = nullptr;
@@ -49,6 +54,7 @@ private:
     uint32_t _shot_count = 0;
     bool _af_enabled = true;
     bool _mv_enabled = true;
+    bool _live_cam = false;
 
     void stepFrame();
     void updateOverlayUi(float sharpness, uint16_t lens_pos);
