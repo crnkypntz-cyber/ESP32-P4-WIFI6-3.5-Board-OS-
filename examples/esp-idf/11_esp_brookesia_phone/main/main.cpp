@@ -6,7 +6,11 @@
 
 #include "lcd35_gui.h"
 #include "esp_brookesia.hpp"
-#include "boost/thread.hpp"
+#include "os_config.h"
+#include "os_mpy_host.h"
+#include "os_power.h"
+#include "os_ssh.h"
+#include "os_storage.h"
 #ifdef ESP_UTILS_LOG_TAG
 #undef ESP_UTILS_LOG_TAG
 #endif
@@ -17,11 +21,16 @@ using namespace esp_brookesia;
 using namespace esp_brookesia::gui;
 using namespace esp_brookesia::systems::phone;
 
-constexpr bool EXAMPLE_SHOW_MEM_INFO = false;
+constexpr bool EXAMPLE_SHOW_MEM_INFO = true;
 
 extern "C" void app_main(void)
 {
-    ESP_UTILS_LOGI("Display ESP-Brookesia phone demo");
+    ESP_UTILS_LOGI("Starting ESP32-P4 Board OS (ESP-Brookesia)");
+
+    ESP_UTILS_CHECK_ERROR_EXIT(os_power_init(), "Init power manager failed");
+    os_storage_mount();
+    ESP_UTILS_CHECK_ERROR_EXIT(os_mpy_host_init(), "Init MicroPython host failed");
+    ESP_UTILS_CHECK_ERROR_EXIT(os_ssh_init(), "Init SSH buffer failed");
 
     lcd35_gui_start();
     ESP_UTILS_CHECK_ERROR_EXIT(lcd35_backlight(true), "Turn on display backlight failed");
@@ -98,42 +107,38 @@ extern "C" void app_main(void)
 
     if constexpr (EXAMPLE_SHOW_MEM_INFO)
     {
-        esp_utils::thread_config_guard thread_config({
-            .name = "mem_info",
-            .stack_size = 4096,
-        });
-        boost::thread([=]()
-                      {
-            char buffer[128];    /* Make sure buffer is enough for `sprintf` */
-            size_t internal_free = 0;
-            size_t internal_total = 0;
-            size_t external_free = 0;
-            size_t external_total = 0;
+        LvLockGuard gui_guard;
+        lv_timer_create([](lv_timer_t *t)
+                        {
+            Phone *phone = (Phone *)t->user_data;
+            size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+            size_t internal_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+            size_t external_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            size_t external_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+            size_t psram_used = 0;
+            size_t psram_cap_total = 0;
+            bool within_budget = true;
 
-            while (1) {
-                internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-                internal_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
-                external_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-                external_total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
-                sprintf(buffer,
-                        "\t           Biggest /     Free /    Total\n"
-                        "\t  SRAM : [%8d / %8d / %8d]\n"
-                        "\t PSRAM : [%8d / %8d / %8d]",
-                        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), internal_free, internal_total,
-                        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), external_free, external_total);
-                ESP_UTILS_LOGI("\n%s", buffer);
+            os_power_check_psram_budget(&psram_used, &psram_cap_total, &within_budget);
+            os_power_check_idle();
 
-                {
-                    LvLockGuard gui_guard;
-                    ESP_UTILS_CHECK_FALSE_EXIT(
-                        phone->getDisplay().getRecentsScreen()->setMemoryLabel(
-                            internal_free / 1024, internal_total / 1024, external_free / 1024, external_total / 1024
-                        ), "Set memory label failed"
-                    );
-                }
+            ESP_UTILS_LOGI(
+                "\n\t  SRAM : [%8u / %8u / %8u]\n"
+                "\t PSRAM : [%8u / %8u / %8u]\n"
+                "\t Budget: %u / %u KiB (%s)",
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)internal_free,
+                (unsigned)internal_total,
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+                (unsigned)external_free,
+                (unsigned)external_total,
+                (unsigned)(psram_used / 1024U),
+                (unsigned)(OS_PSRAM_BUDGET_BYTES / 1024U),
+                within_budget ? "OK" : "OVER"
+            );
 
-                boost::this_thread::sleep_for(boost::chrono::seconds(5));
-            } })
-            .detach();
+            phone->getDisplay().getRecentsScreen()->setMemoryLabel(
+                internal_free / 1024, internal_total / 1024, external_free / 1024, external_total / 1024
+            ); }, 5000, phone);
     }
 }
