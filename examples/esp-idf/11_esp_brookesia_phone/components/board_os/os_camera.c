@@ -37,10 +37,6 @@ static uint32_t s_pixfmt = 0;
 static cam_mmap_buf_t s_bufs[OS_CAM_BUF_COUNT] = {};
 static uint32_t s_buf_count = 0;
 
-// Cached pointer to last valid frame metadata for JPEG save
-static int s_last_buf_idx = -1;
-static uint32_t s_last_bytesused = 0;
-
 static inline uint8_t rgb565_to_luma(uint16_t px)
 {
     uint32_t r = ((px >> 11) & 0x1FU) * 255U / 31U;
@@ -65,8 +61,6 @@ static void release_v4l2(void)
             s_bufs[i].len = 0;
         }
         s_buf_count = 0;
-        s_last_buf_idx = -1;
-        s_last_bytesused = 0;
         close(s_fd);
         s_fd = -1;
     }
@@ -100,7 +94,7 @@ esp_err_t os_camera_start(void)
         return ESP_FAIL;
     }
 
-    s_fd = open(cam_handle->dev_path, O_RDONLY | O_NONBLOCK);
+    s_fd = open(cam_handle->dev_path, O_RDWR | O_NONBLOCK);
     if (s_fd < 0) {
         ESP_LOGW(TAG, "open(%s) failed: errno=%d", cam_handle->dev_path, errno);
         release_v4l2();
@@ -217,8 +211,6 @@ bool os_camera_grab_frame(uint16_t *preview_rgb565,
 
     if (buf.index < s_buf_count && s_bufs[buf.index].ptr) {
         const uint16_t *src = (const uint16_t *)s_bufs[buf.index].ptr;
-        s_last_buf_idx = (int)buf.index;
-        s_last_bytesused = buf.bytesused ? buf.bytesused : (uint32_t)s_bufs[buf.index].len;
 
         if (preview_rgb565 && prev_w > 0 && prev_h > 0) {
             for (uint16_t dy = 0; dy < prev_h; dy++) {
@@ -261,13 +253,38 @@ esp_err_t os_camera_save_jpeg(const char *path,
     if (!os_storage_is_mounted()) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (!s_streaming || s_last_buf_idx < 0 || (uint32_t)s_last_buf_idx >= s_buf_count) {
+    if (!s_streaming || s_fd < 0 || s_width == 0 || s_height == 0) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    const uint8_t *in_buf = (const uint8_t *)s_bufs[s_last_buf_idx].ptr;
+    // Hold a dequeued buffer across JPEG encode so DMA cannot overwrite it mid-encode
+    struct v4l2_buffer buf = {};
+    buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buf.memory = V4L2_MEMORY_MMAP;
+    bool dequeued = false;
+    for (int retry = 0; retry < 10; retry++) {
+        if (ioctl(s_fd, VIDIOC_DQBUF, &buf) == 0) {
+            dequeued = true;
+            break;
+        }
+        if (errno != EAGAIN) {
+            break;
+        }
+        usleep(5000);
+    }
+    if (!dequeued || buf.index >= s_buf_count || !s_bufs[buf.index].ptr) {
+        ESP_LOGW(TAG, "Failed to dequeue frame for JPEG capture");
+        if (dequeued) {
+            ioctl(s_fd, VIDIOC_QBUF, &buf);
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const uint8_t *in_buf = (const uint8_t *)s_bufs[buf.index].ptr;
     const int in_size = (int)(s_width * s_height * 2U);
-    if (!in_buf || s_last_bytesused < (uint32_t)in_size) {
+    uint32_t bytesused = buf.bytesused ? buf.bytesused : (uint32_t)s_bufs[buf.index].len;
+    if (bytesused < (uint32_t)in_size) {
+        ioctl(s_fd, VIDIOC_QBUF, &buf);
         return ESP_ERR_INVALID_SIZE;
     }
 
@@ -279,6 +296,7 @@ esp_err_t os_camera_save_jpeg(const char *path,
     }
     if (!out_buf) {
         ESP_LOGE(TAG, "Failed to allocate %d byte JPEG output buffer", out_cap);
+        ioctl(s_fd, VIDIOC_QBUF, &buf);
         return ESP_ERR_NO_MEM;
     }
 
@@ -296,12 +314,15 @@ esp_err_t os_camera_save_jpeg(const char *path,
     if (jerr != JPEG_ERR_OK || !enc) {
         ESP_LOGE(TAG, "jpeg_enc_open failed: %d", (int)jerr);
         free(out_buf);
+        ioctl(s_fd, VIDIOC_QBUF, &buf);
         return ESP_FAIL;
     }
 
     int jpeg_len = 0;
     jerr = jpeg_enc_process(enc, in_buf, in_size, out_buf, out_cap, &jpeg_len);
     jpeg_enc_close(enc);
+    // Frame bytes are now encoded in out_buf; immediately return buffer to V4L2 ring
+    ioctl(s_fd, VIDIOC_QBUF, &buf);
 
     if (jerr != JPEG_ERR_OK || jpeg_len <= 0) {
         ESP_LOGE(TAG, "jpeg_enc_process failed: %d len=%d", (int)jerr, jpeg_len);
@@ -317,11 +338,13 @@ esp_err_t os_camera_save_jpeg(const char *path,
         return ESP_FAIL;
     }
     size_t written = fwrite(out_buf, 1, (size_t)jpeg_len, fp);
-    fclose(fp);
+    int ferr = ferror(fp);
+    int cerr = fclose(fp);
     free(out_buf);
 
-    if (written != (size_t)jpeg_len) {
-        ESP_LOGE(TAG, "Short write to %s (%u/%d)", path, (unsigned)written, jpeg_len);
+    if (written != (size_t)jpeg_len || ferr != 0 || cerr != 0) {
+        ESP_LOGE(TAG, "Write error to %s (%u/%d, ferr=%d, cerr=%d)",
+                 path, (unsigned)written, jpeg_len, ferr, cerr);
         return ESP_FAIL;
     }
 

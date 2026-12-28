@@ -21,22 +21,22 @@ Custom lightweight OS built on **ESP-Brookesia Phone** and **ESP-IDF v6.1.1** fo
   - **Camera AI App** (`components/brookesia_app_camera/`) — live viewfinder with Laplacian AI autofocus reticle, tap-to-focus, block-matching motion vector overlay, MicroSD `/sdcard/dcim` capture counter, and CardKB2 shortcuts (`SPACE`/`ENTER` shoot, `A` toggle AF, `M` toggle MV, arrows move AF ROI, `ESC` exit).
   - **SSH Client App** (`components/brookesia_app_ssh/`) — ring-buffered terminal UI with adaptive CardKB2/touch keyboard, quick-key toolbar (`ESC`, `TAB`, `^C`, `KB`, `CLR`), host profile input, and `/sdcard/ssh` integration.
   - **MicroPython Apps (`PyApps`)** (`components/brookesia_app_mpy/`) — launcher/browser scanning `/sdcard/apps` for `.py`/`.mpy` scripts with 512 KiB VM arena budget and silicon/input status.
-- **Power**: Battery-efficient idle, tickless FreeRTOS (`100 Hz`), `CONFIG_PM_ENABLE=y`, and backlight auto-off.
+- **Power**: Battery-efficient `100 Hz` FreeRTOS tick, 30 FPS LVGL refresh, and idle backlight auto-off with global touch wake (`CONFIG_PM_ENABLE=n` / tickless idle deferred until post-bring-up wake locks).
 
-## Alpha Release Flashing (`v0.1.0-alpha`)
+## Alpha Release Flashing (`v0.1.0-alpha.1`)
 
-Download the matching merged binary from the GitHub Releases page and flash at offset `0x0`:
+Download the matching merged binary from [`firmware/alpha/`](firmware/alpha/) or the GitHub Releases page and flash at offset `0x0`:
 
 ```bash
 # ESP32-P4 v3.x silicon (default)
 python -m esptool --chip esp32p4 -b 460800 --before default-reset --after hard-reset \
   write-flash --flash-mode dio --flash-freq 80m --flash-size 16MB \
-  0x0 ESP32-P4-WIFI6-3.5-OS-v0.1.0-alpha-rev3_x-merged.bin
+  0x0 ESP32-P4-WIFI6-3.5-OS-v0.1.0-alpha.1-rev3_x-merged.bin
 
 # ESP32-P4 v1.x silicon (e.g. V1.3 boards)
 python -m esptool --chip esp32p4 -b 460800 --before default-reset --after hard-reset \
   write-flash --flash-mode dio --flash-freq 80m --flash-size 16MB \
-  0x0 ESP32-P4-WIFI6-3.5-OS-v0.1.0-alpha-rev1_3-merged.bin
+  0x0 ESP32-P4-WIFI6-3.5-OS-v0.1.0-alpha.1-rev1_3-merged.bin
 ```
 
 ## Build (ESP-IDF v6.1.1)
