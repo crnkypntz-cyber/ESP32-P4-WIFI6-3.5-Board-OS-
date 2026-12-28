@@ -1,6 +1,6 @@
 # ESP32-P4-WIFI6-3.5 Board OS
 
-Custom lightweight OS built on **ESP-Brookesia Phone** and **ESP-IDF v6.1.1** for the **ESP32-P4-WIFI6-Touch-LCD-3.5** development board (320 × 480 ST7796 SPI LCD, FT6336 touch, OV5647 MIPI-CSI camera, ES8311 audio, AXP2101 PMIC, ESP32-C6 Wi-Fi 6 / BLE over SDIO, MicroSD via SDIO 3.0).
+*Untested* Custom lightweight OS built on **ESP-Brookesia Phone** and **ESP-IDF v6.1.1** for the **ESP32-P4-WIFI6-Touch-LCD-3.5** development board (320 × 480 ST7796 SPI LCD, FT6336 touch, OV5647 MIPI-CSI camera, ES8311 audio, AXP2101 PMIC, ESP32-C6 Wi-Fi 6 / BLE over SDIO, MicroSD via SDIO 3.0). *Updates coming after I get the board*
 
 ## Repository Layout
 
