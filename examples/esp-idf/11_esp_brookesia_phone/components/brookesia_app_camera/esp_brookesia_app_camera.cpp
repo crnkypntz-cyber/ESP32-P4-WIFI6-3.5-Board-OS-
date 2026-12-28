@@ -301,8 +301,10 @@ bool CameraAiApp::run()
 
     lv_obj_add_event_cb(_viewfinder, [](lv_event_t *e) {
         auto *self = static_cast<CameraAiApp *>(lv_event_get_user_data(e));
+        lv_indev_t *indev = lv_indev_active();
+        if (!self || !indev) return;
         lv_point_t p = {};
-        lv_indev_get_point(lv_indev_active(), &p);
+        lv_indev_get_point(indev, &p);
         self->_roi_cx = (uint16_t)(p.x > 6 ? p.x - 6 : 34);
         self->_roi_cy = (uint16_t)(p.y > 44 ? p.y - 44 : 34);
         self->clampReticle(0, 0);

@@ -29,13 +29,18 @@ extern "C" void app_main(void)
     ESP_UTILS_LOGI("Starting ESP32-P4 Board OS (ESP-Brookesia)");
 
     ESP_UTILS_CHECK_ERROR_EXIT(os_power_init(), "Init power manager failed");
-    os_storage_mount();
-    ESP_UTILS_CHECK_ERROR_EXIT(os_input_init(), "Init input layer failed");
     ESP_UTILS_CHECK_ERROR_EXIT(os_mpy_host_init(), "Init MicroPython host failed");
     ESP_UTILS_CHECK_ERROR_EXIT(os_ssh_init(), "Init SSH buffer failed");
 
+    // Initialize LCD & touch reset BEFORE probing shared I2C devices (CardKB2) or SD card
     lcd35_gui_start();
     ESP_UTILS_CHECK_ERROR_EXIT(lcd35_backlight(true), "Turn on display backlight failed");
+
+    if (os_input_init() != ESP_OK)
+    {
+        ESP_UTILS_LOGW("Input layer init returned warning; continuing in touch-only mode");
+    }
+    os_storage_mount();
 
     /* Configure GUI lock */
     LvLock::registerCallbacks([](int timeout_ms)
@@ -82,7 +87,6 @@ extern "C" void app_main(void)
 
         /* Begin the phone */
         ESP_UTILS_CHECK_FALSE_EXIT(phone->begin(), "Begin failed");
-        // assert(phone->getDisplay().showContainerBorder() && "Show container border failed");
 
         /* Init and install apps from registry */
         std::vector<systems::base::Manager::RegistryAppInfo> inited_apps;
@@ -95,22 +99,24 @@ extern "C" void app_main(void)
             time_t now;
             struct tm timeinfo;
             Phone *phone = (Phone *)t->user_data;
-
-            ESP_UTILS_CHECK_NULL_EXIT(phone, "Invalid phone");
+            if (!phone) return;
 
             time(&now);
             localtime_r(&now, &timeinfo);
 
-            ESP_UTILS_CHECK_FALSE_EXIT(
-                phone->getDisplay().getStatusBar()->setClock(timeinfo.tm_hour, timeinfo.tm_min),
-                "Refresh status bar failed"
-            ); }, 1000, phone);
+            auto *status_bar = phone->getDisplay().getStatusBar();
+            if (status_bar) {
+                status_bar->setClock(timeinfo.tm_hour, timeinfo.tm_min);
+            } }, 1000, phone);
 
-        /* Poll CardKB2 over I2C with zero extra task stack */
+        /* Poll CardKB2 over I2C and sync global LVGL touch activity to power manager */
         lv_timer_create([](lv_timer_t *t)
                         {
             (void)t;
-            os_input_poll(); }, 25, nullptr);
+            os_input_poll();
+            if (lv_display_get_inactive_time(NULL) < OS_IDLE_OFF_TIMEOUT_MS) {
+                os_power_notify_activity();
+            } }, 25, nullptr);
     }
 
     if constexpr (EXAMPLE_SHOW_MEM_INFO)
@@ -119,6 +125,7 @@ extern "C" void app_main(void)
         lv_timer_create([](lv_timer_t *t)
                         {
             Phone *phone = (Phone *)t->user_data;
+            if (!phone) return;
             size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
             size_t internal_total = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
             size_t external_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -128,7 +135,11 @@ extern "C" void app_main(void)
             bool within_budget = true;
 
             os_power_check_psram_budget(&psram_used, &psram_cap_total, &within_budget);
-            os_power_check_idle();
+            if (lv_display_get_inactive_time(NULL) < OS_IDLE_OFF_TIMEOUT_MS) {
+                os_power_notify_activity();
+            } else {
+                os_power_check_idle();
+            }
 
             ESP_UTILS_LOGI(
                 "\n\t  SRAM : [%8u / %8u / %8u]\n"
@@ -145,8 +156,11 @@ extern "C" void app_main(void)
                 within_budget ? "OK" : "OVER"
             );
 
-            phone->getDisplay().getRecentsScreen()->setMemoryLabel(
-                internal_free / 1024, internal_total / 1024, external_free / 1024, external_total / 1024
-            ); }, 5000, phone);
+            auto *recents = phone->getDisplay().getRecentsScreen();
+            if (recents) {
+                recents->setMemoryLabel(
+                    internal_free / 1024, internal_total / 1024, external_free / 1024, external_total / 1024
+                );
+            } }, 5000, phone);
     }
 }

@@ -283,7 +283,10 @@ bool SshClientApp::run()
         lv_obj_center(l);
         lv_obj_add_event_cb(b, [](lv_event_t *e) {
             auto *self = static_cast<SshClientApp *>(lv_event_get_user_data(e));
-            const char *txt = lv_label_get_text(lv_obj_get_child(static_cast<lv_obj_t *>(lv_event_get_target(e)), 0));
+            auto *target = static_cast<lv_obj_t *>(lv_event_get_target(e));
+            auto *child = target ? lv_obj_get_child(target, 0) : nullptr;
+            const char *txt = child ? lv_label_get_text(child) : nullptr;
+            if (!self || !txt) return;
             os_power_notify_activity();
             if (std::strcmp(txt, "KB") == 0) {
                 self->toggleKeyboard();
